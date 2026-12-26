@@ -94,7 +94,11 @@ function trailingReturn(closes: number[], bars: number): number {
   if (closes.length < 2) return 0;
   const now = closes[closes.length - 1]!;
   const then = closes[Math.max(0, closes.length - 1 - bars)]!;
-  return then > 0 ? now / then - 1 : 0;
+  // Defensive: closes are only recorded when usable, but a non-finite or
+  // non-positive endpoint must never leak NaN/Infinity into the ranking.
+  if (!usable(now) || !usable(then)) return 0;
+  const ret = now / then - 1;
+  return Number.isFinite(ret) ? ret : 0;
 }
 
 // Hourly volatility: standard deviation of the last 18 log returns, floored
@@ -195,8 +199,11 @@ function computeTargets(state: BarsState, symbols: string[], equity: number): Ma
     // inverse volatility tilt, bounded so it can shade a weight but never
     // dominate the ranking.
     const strength = 0.75 + 0.25 * clamp(s.score / 2, 0, 1);
-    const tilt = clamp((medianVol / s.vol) ** 0.35, 0.8, 1.05);
-    const weight = Math.min(cap, cap * strength * tilt) * scale;
+    // Defensive: vol is floored in hourlyVolatility, but never let a
+    // non-finite or non-positive vol/median produce a NaN tilt or weight.
+    const volRatio = usable(s.vol) && usable(medianVol) ? medianVol / s.vol : 1;
+    const tilt = clamp(volRatio ** 0.35, 0.8, 1.05);
+    const weight = clamp(cap * strength * tilt, 0, cap) * scale;
     targets.set(s.symbol, weight);
     total += weight;
   }
